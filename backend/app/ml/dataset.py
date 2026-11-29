@@ -20,6 +20,21 @@ def prepare_training_data(
     Optionally restricts training data to selected stock symbols.
     """
 
+    # Training guard (data accuracy first): refuse to train on raw
+    # prices. One unadjusted bonus injects a fake return into
+    # training. Callers must run adjust_price_history() first
+    # (via build_feature_dataset() / build_multi_stock_dataset()).
+    if "adjusted_close" not in df.columns:
+        raise ValueError(
+            "prepare_training_data() refuses to train: no adjusted_close "
+            "column. Run adjust_price_history() first (via "
+            "build_feature_dataset() / build_stock_dataset()). Training "
+            "on raw prices would learn corporate-action jumps as real moves.")
+    if "ca_factor_applied" not in df.columns:
+        raise ValueError(
+            "prepare_training_data() refuses to train: no ca_factor_applied "
+            "column — adjustment was not run.")
+
     if target not in TARGET_COLUMNS:
         raise ValueError(f"Unsupported target: {target}")
 
