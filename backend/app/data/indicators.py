@@ -9,6 +9,16 @@ def get_price_column(df: pd.DataFrame, column: str) -> str:
         return adjusted_column
 
     return column
+
+def get_volume_column(df: pd.DataFrame) -> str:
+    """adjusted_traded_quantity when present, else raw quantity."""
+
+    if "adjusted_traded_quantity" in df.columns:
+        return "adjusted_traded_quantity"
+
+    return "traded_quantity"
+
+
 def add_sma(df: pd.DataFrame) -> pd.DataFrame:
     """Add 20-session and 50-session Simple Moving Averages."""
 
@@ -148,14 +158,16 @@ def add_volume_indicators(df: pd.DataFrame) -> pd.DataFrame:
 
     df = df.copy()
 
+    vol_col = get_volume_column(df)
+
     df["Volume_SMA_20"] = (
-        df["traded_quantity"]
+        df[vol_col]
         .rolling(window=20)
         .mean()
     )
 
     df["Volume_Ratio"] = (
-        df["traded_quantity"] / df["Volume_SMA_20"]
+        df[vol_col] / df["Volume_SMA_20"]
     )
 
     return df    

@@ -4,6 +4,7 @@ import pandas as pd
 from app.data.corporate_actions import (
     get_corporate_actions,
     adjust_price_history,
+    load_corporate_actions,
 )
 def add_ohlc_quality_flags(df: pd.DataFrame) -> pd.DataFrame:
     """Add data quality flags without modifying raw OHLC values."""
@@ -99,8 +100,30 @@ def add_prediction_targets(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def build_feature_dataset(df: pd.DataFrame) -> pd.DataFrame:
-    """Build the complete feature dataset for machine learning."""
+def build_feature_dataset(df: pd.DataFrame, symbol=None, actions=None,
+                          registry_path="data/reference/corporate_actions.csv",
+                          allow_provisional=False) -> pd.DataFrame:
+    """Build the complete feature dataset for machine learning. Adjusts FIRST, then features.
+
+    Closes the single-stock trap: build_feature_dataset() used to use
+    adjusted columns only if the caller had already created them.
+    Now it adjusts first when a symbol (or explicit actions) is given.
+    """
+
+    if actions is None and symbol is not None:
+        # Registry may not exist yet in a fresh checkout — then no
+        # actions are applied, and the caller must know that.
+        from pathlib import Path
+        if Path(registry_path).exists():
+            actions = load_corporate_actions(registry_path, symbol=symbol)
+        else:
+            actions = []
+    if actions:
+        # adjust_price_history() recomputes adjusted_* from RAW columns
+        # every time, so calling it here is idempotent — it cannot
+        # double-adjust. Raw columns are never touched.
+        df = adjust_price_history(df, actions,
+                                  allow_provisional=allow_provisional)
 
     df = df.copy()
 
