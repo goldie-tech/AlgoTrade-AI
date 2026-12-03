@@ -1,4 +1,3 @@
-
 import numpy as np
 import pandas as pd
 
@@ -11,8 +10,10 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from app.data.nepse_csv import load_stock_history
-from app.data.features import build_multi_stock_dataset
+from app.data.pipeline import (
+    build_multi_stock_dataset as build_pipeline_datasets,
+)
+from app.data.features import build_multi_stock_features
 from app.ml.dataset import prepare_training_data
 
 
@@ -20,21 +21,38 @@ def load_training_dataset(
     symbols: list[str],
     target: str = "Target_Next_Day_Return",
 ):
-    """
-    Load stock histories and prepare chronological ML data.
-    """
+    """Load pipeline-adjusted stock data and prepare ML samples."""
 
-    stock_data = {
-        symbol: load_stock_history(symbol)
+    normalized_symbols = list(dict.fromkeys(
+        symbol.strip().upper()
         for symbol in symbols
-    }
+    ))
 
-    feature_data = build_multi_stock_dataset(stock_data)
+    if not normalized_symbols:
+        raise ValueError("At least one stock symbol is required.")
+
+    stock_frames, report = build_pipeline_datasets(
+        normalized_symbols
+    )
+
+    if report["failed"]:
+        details = "; ".join(
+            f"{symbol}: {error}"
+            for symbol, error in report["failed"].items()
+        )
+        raise RuntimeError(
+            f"Failed to build requested stock datasets: {details}"
+        )
+
+    if not stock_frames:
+        raise ValueError("The pipeline returned no stock datasets.")
+
+    feature_data = build_multi_stock_features(stock_frames)
 
     X, y, metadata = prepare_training_data(
         feature_data,
         target=target,
-        allowed_symbols=symbols,
+        allowed_symbols=normalized_symbols,
     )
 
     return X, y, metadata
@@ -44,42 +62,89 @@ def chronological_split(
     X: pd.DataFrame,
     y: pd.Series,
     metadata: pd.DataFrame,
-    gap_sessions: int = 1,
 ):
     """
-    Split data chronologically into 70% train,
+    Split samples chronologically into 70% train,
     15% validation, and 15% test.
+
+    A sample is excluded from an earlier partition when its
+    target endpoint reaches the next partition's start date.
     """
 
-    if gap_sessions < 0:
-        raise ValueError("gap_sessions cannot be negative.")
-
     if not (len(X) == len(y) == len(metadata)):
-        raise ValueError("X, y, and metadata must have equal lengths.")
+        raise ValueError(
+            "X, y, and metadata must have equal lengths."
+        )
 
     if len(X) < 20:
-        raise ValueError("Not enough records for chronological splitting.")
+        raise ValueError(
+            "Not enough records for chronological splitting."
+        )
 
-    unique_dates = sorted(metadata["published_date"].unique())
+    required = {"published_date", "target_date"}
+
+    missing = required - set(metadata.columns)
+
+    if missing:
+        raise ValueError(
+            "Leakage-safe splitting requires metadata columns: "
+            f"{sorted(missing)}"
+        )
+
+    dates = metadata["published_date"]
+    target_dates = metadata["target_date"]
+
+    if dates.isna().any() or target_dates.isna().any():
+        raise ValueError(
+            "Decision dates and target endpoint dates cannot be missing."
+        )
+
+    unique_dates = pd.DatetimeIndex(
+        pd.to_datetime(dates).unique()
+    ).sort_values()
 
     if len(unique_dates) < 20:
-        raise ValueError("Not enough unique dates for chronological splitting.")
+        raise ValueError(
+            "Not enough unique dates for chronological splitting."
+        )
 
     train_end = int(len(unique_dates) * 0.70)
     validation_end = int(len(unique_dates) * 0.85)
 
-    train_dates = unique_dates[:max(0, train_end - gap_sessions)]
-    validation_dates = unique_dates[
-        train_end: max(train_end, validation_end - gap_sessions)
-    ]
-    test_dates = unique_dates[validation_end:]
+    if train_end == 0 or validation_end <= train_end:
+        raise ValueError("Insufficient dates for chronological splitting.")
 
-    if not train_dates or not validation_dates or not test_dates:
-        raise ValueError("Insufficient data after applying the split gap.")
+    validation_start = unique_dates[train_end]
+    test_start = unique_dates[validation_end]
 
-    train_mask = metadata["published_date"].isin(train_dates)
-    validation_mask = metadata["published_date"].isin(validation_dates)
-    test_mask = metadata["published_date"].isin(test_dates)
+    # Training samples must finish before validation begins.
+    train_mask = (
+        (dates < validation_start)
+        & (target_dates < validation_start)
+    )
+
+    # Validation samples must finish before the test period begins.
+    validation_mask = (
+        (dates >= validation_start)
+        & (dates < test_start)
+        & (target_dates < test_start)
+    )
+
+    # Test samples begin at the test boundary.
+    test_mask = dates >= test_start
+
+    if not train_mask.any():
+        raise ValueError(
+            "No training samples remain after target-date purging."
+        )
+
+    if not validation_mask.any():
+        raise ValueError(
+            "No validation samples remain after target-date purging."
+        )
+
+    if not test_mask.any():
+        raise ValueError("No test samples remain.")
 
     return {
         "X_train": X.loc[train_mask].copy(),
@@ -95,11 +160,7 @@ def chronological_split(
 
 
 def build_linear_regression_model():
-    """
-    Create a Linear Regression pipeline.
-
-    Scaling is fitted only on training data.
-    """
+    """Create a model whose scaler is fitted only on training data."""
 
     return Pipeline([
         ("scaler", StandardScaler()),
@@ -111,9 +172,7 @@ def evaluate_regression(
     actual: pd.Series,
     predicted: np.ndarray,
 ):
-    """
-    Calculate regression and directional performance metrics.
-    """
+    """Calculate regression and directional performance metrics."""
 
     actual_values = np.asarray(actual)
     predicted_values = np.asarray(predicted)

@@ -1,4 +1,3 @@
-
 import pandas as pd
 
 
@@ -7,38 +6,35 @@ TARGET_COLUMNS = [
     "Target_5_Day_Return",
 ]
 
+TARGET_DATE_COLUMNS = {
+    "Target_Next_Day_Return": "Target_Next_Day_Date",
+    "Target_5_Day_Return": "Target_5_Day_Date",
+}
+
 
 def prepare_training_data(
     df: pd.DataFrame,
     target: str = "Target_Next_Day_Return",
     allowed_symbols: list[str] | None = None,
 ) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
-    """
-    Prepare historical stock data for machine learning.
+    """Prepare features, target values, and leakage-control metadata."""
 
-    Preserves chronological order and returns stock/date metadata.
-    Optionally restricts training data to selected stock symbols.
-    """
-
-    # Training guard (data accuracy first): refuse to train on raw
-    # prices. One unadjusted bonus injects a fake return into
-    # training. Callers must run adjust_price_history() first
-    # (via build_feature_dataset() / build_multi_stock_dataset()).
     if "adjusted_close" not in df.columns:
         raise ValueError(
-            "prepare_training_data() refuses to train: no adjusted_close "
-            "column. Run adjust_price_history() first (via "
-            "build_feature_dataset() / build_stock_dataset()). Training "
-            "on raw prices would learn corporate-action jumps as real moves.")
+            "Training requires adjusted_close. "
+            "Build data through app.data.pipeline first."
+        )
+
     if "ca_factor_applied" not in df.columns:
         raise ValueError(
-            "prepare_training_data() refuses to train: no ca_factor_applied "
-            "column — adjustment was not run.")
+            "Training requires ca_factor_applied. "
+            "Corporate-action adjustment has not been confirmed."
+        )
 
     if target not in TARGET_COLUMNS:
         raise ValueError(f"Unsupported target: {target}")
 
-    df = df.copy()
+    target_date_column = TARGET_DATE_COLUMNS[target]
 
     required_columns = [
         "symbol",
@@ -46,6 +42,7 @@ def prepare_training_data(
         "ohlc_valid",
         "open_reliable",
         target,
+        target_date_column,
     ]
 
     missing_columns = [
@@ -58,11 +55,19 @@ def prepare_training_data(
             f"Missing required columns: {missing_columns}"
         )
 
+    df = df.copy()
+
     df["published_date"] = pd.to_datetime(
-        df["published_date"]
+        df["published_date"],
+        errors="raise",
     )
 
-    df["symbol"] = df["symbol"].str.upper()
+    df["target_date"] = pd.to_datetime(
+        df[target_date_column],
+        errors="coerce",
+    )
+
+    df["symbol"] = df["symbol"].str.strip().str.upper()
 
     df = df.sort_values(
         ["symbol", "published_date"]
@@ -109,6 +114,7 @@ def prepare_training_data(
     valid_rows = (
         X.notna().all(axis=1)
         & y.notna()
+        & df["target_date"].notna()
     )
 
     X = X.loc[valid_rows].copy()
@@ -116,7 +122,7 @@ def prepare_training_data(
 
     metadata = df.loc[
         valid_rows,
-        ["symbol", "published_date"]
+        ["symbol", "published_date", "target_date"],
     ].copy()
 
     return X, y, metadata
