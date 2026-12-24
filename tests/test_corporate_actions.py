@@ -334,7 +334,7 @@ class TestCaValidation:
 
 # --- 4. registry CSV ---------------------------------------------------------
 class TestRegistry:
-    def test_registry_loads_and_is_all_provisional(self):
+    def test_registry_loads_and_status_mix(self):
         root = _find_repo_root()
         if root is None:
             pytest.skip("Repo root / registry not found in this checkout")
@@ -345,15 +345,25 @@ class TestRegistry:
         nabil = [a for a in actions if a.symbol == "NABIL"]
         bonus = [a for a in nabil if a.action_type == "bonus"]
         cash = [a for a in nabil if a.action_type == "cash_dividend"]
+        assert len(actions) == 17, f"expected 17 registry rows, got {len(actions)}"
         assert len(bonus) == 12, f"expected 12 NABIL bonus rows, got {len(bonus)}"
         assert len(cash) == 3, f"expected 3 NABIL cash rows, got {len(cash)}"
-        assert all(a.status == "provisional" for a in actions), \
-            "Nothing in the registry may be marked verified yet"
+        verified = [a for a in actions if a.status == "verified"]
+        provisional = [a for a in actions if a.status == "provisional"]
+        assert len(verified) == 7, f"expected 7 verified rows, got {len(verified)}"
+        assert len(provisional) == 10, \
+            f"expected 10 provisional rows, got {len(provisional)}"
+        assert all(a.status in ("verified", "provisional") for a in actions)
+        # NICA 2026-11-27 is no longer the old provisional "30% bonus" row:
+        # verification replaced it with a verified 50% rights row.
         nica_2026 = [a for a in actions
                      if a.symbol == "NICA" and str(a.ex_date) == "2026-11-27"]
         assert len(nica_2026) == 1
-        assert "REVIEW REQUIRED" in nica_2026[0].notes
-        assert "DELETE" in nica_2026[0].notes
+        assert nica_2026[0].action_type == "right"
+        assert nica_2026[0].status == "verified"
+        assert nica_2026[0].right_ratio == 0.5
+        assert nica_2026[0].right_price == 100
+        assert "REVIEW REQUIRED" not in nica_2026[0].notes
 
 
 # --- 5. real-data NABIL tests (skip if files are absent) ----------------------
