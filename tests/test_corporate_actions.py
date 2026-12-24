@@ -350,9 +350,9 @@ class TestRegistry:
         assert len(cash) == 3, f"expected 3 NABIL cash rows, got {len(cash)}"
         verified = [a for a in actions if a.status == "verified"]
         provisional = [a for a in actions if a.status == "provisional"]
-        assert len(verified) == 7, f"expected 7 verified rows, got {len(verified)}"
-        assert len(provisional) == 10, \
-            f"expected 10 provisional rows, got {len(provisional)}"
+        assert len(verified) == 9, f"expected 9 verified rows, got {len(verified)}"
+        assert len(provisional) == 8, \
+            f"expected 8 provisional rows, got {len(provisional)}"
         assert all(a.status in ("verified", "provisional") for a in actions)
         # NICA 2026-11-27 is no longer the old provisional "30% bonus" row:
         # verification replaced it with a verified 50% rights row.
